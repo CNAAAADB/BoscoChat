@@ -1,5 +1,6 @@
 import express from 'express';
 import { searchArchivePages } from '../documents/archive-search.js';
+import { parseArchiveKey } from '../documents/archive-keys.js';
 
 export function createArchiveSearchRouter(pool) {
   const router = express.Router();
@@ -24,7 +25,7 @@ export function createArchiveSearchRouter(pool) {
     }
     try {
       const [rows] = await pool.query(
-        `SELECT d.id, d.publication, d.publication_year,
+        `SELECT d.id, d.publication, d.publication_year, d.s3_key,
                 (SELECT MIN(p.page_number) FROM archive_pages p WHERE p.document_id = d.id) AS first_page
            FROM archive_documents d
           WHERE d.indexed_at IS NOT NULL
@@ -32,7 +33,14 @@ export function createArchiveSearchRouter(pool) {
           ORDER BY d.publication_year DESC, d.publication, d.id
           LIMIT 25 OFFSET ?`, [offset],
       );
-      return res.json({ issues: rows.slice(0, 24), has_more: rows.length > 24 });
+      const issues = rows.slice(0, 24).map(({ id, publication, publication_year, first_page, s3_key }) => {
+        const parsed = parseArchiveKey(s3_key);
+        const date = publication === 'Boletín Salesiano' && parsed.status === 'recognized'
+            && parsed.publication === publication && parsed.year === publication_year
+          ? { month: parsed.month, issue_number: parsed.issueNumber } : {};
+        return { id, publication, publication_year, first_page, ...date };
+      });
+      return res.json({ issues, has_more: rows.length > 24 });
     } catch (error) {
       return next(error);
     }
