@@ -90,3 +90,26 @@ test('catalog lists indexed publications with pages, exposing only metadata and 
     assert.equal((await fetch(base + '/api/archive/catalog?page=0')).status, 400);
   });
 });
+
+test('catalog applies the publication filter before pagination and rejects invalid sources', async () => {
+  const rows = Array.from({ length: 25 }, (_, i) => ({
+    id: i + 25, publication: 'Boletín Salesiano', publication_year: 2000, first_page: 1,
+  }));
+  const calls = [];
+  const pool = { async query(sql, params) {
+    calls.push(params);
+    assert.match(sql, /WHERE d\.indexed_at IS NOT NULL\s+AND d\.publication = \?[\s\S]+LIMIT 25 OFFSET \?/);
+    return [rows];
+  } };
+  await withServer(createArchiveSearchRouter(pool), '/api/archive', async (base) => {
+    const url = new URL(base + '/api/archive/catalog');
+    url.search = new URLSearchParams({ page: '2', publication: 'Boletín Salesiano' });
+    const result = await fetch(url);
+    assert.equal(result.status, 200);
+    assert.equal(result.headers.get('x-boscochat-catalog-api'), 'publication-filter-v1');
+    assert.deepEqual(await result.json(), { issues: rows.slice(0, 24), has_more: true });
+    assert.equal((await fetch(base + '/api/archive/catalog?publication=unknown')).status, 400);
+    assert.equal((await fetch(base + '/api/archive/catalog?publication=a&publication=b')).status, 400);
+    assert.deepEqual(calls, [['Boletín Salesiano', 24]]);
+  });
+});

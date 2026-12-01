@@ -19,8 +19,12 @@ export function createArchiveSearchRouter(pool) {
   router.get('/catalog', async (req, res, next) => {
     const page = Number(req.query.page ?? 1);
     const offset = (page - 1) * 24;
+    const publication = req.query.publication;
     if (!Number.isSafeInteger(page) || page < 1 || !Number.isSafeInteger(offset)) {
       return res.status(400).json({ error: { code: 'INVALID_PAGE', message: 'Página inválida.' } });
+    }
+    if (publication !== undefined && !['Boletín Salesiano', 'Don Bosco en España'].includes(publication)) {
+      return res.status(400).json({ error: { code: 'INVALID_PUBLICATION', message: 'Fuente no válida.' } });
     }
     try {
       const [rows] = await pool.query(
@@ -28,10 +32,12 @@ export function createArchiveSearchRouter(pool) {
                 (SELECT MIN(p.page_number) FROM archive_pages p WHERE p.document_id = d.id) AS first_page
            FROM archive_documents d
           WHERE d.indexed_at IS NOT NULL
+          ${publication ? 'AND d.publication = ?' : ''}
           HAVING first_page IS NOT NULL
           ORDER BY d.publication_year DESC, d.publication, d.id
-          LIMIT 25 OFFSET ?`, [offset],
+          LIMIT 25 OFFSET ?`, publication ? [publication, offset] : [offset],
       );
+      res.set('X-BoscoChat-Catalog-API', 'publication-filter-v1');
       return res.json({ issues: rows.slice(0, 24), has_more: rows.length > 24 });
     } catch (error) {
       return next(error);
