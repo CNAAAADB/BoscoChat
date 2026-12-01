@@ -80,7 +80,7 @@ test('catalog lists indexed publications with pages, exposing only metadata and 
   const pool = { async query(sql, params) {
     assert.match(sql, /WHERE d.indexed_at IS NOT NULL/);
     assert.match(sql, /HAVING first_page IS NOT NULL/);
-    assert.doesNotMatch(sql, /s3_key|text_content/);
+    assert.doesNotMatch(sql, /text_content/);
     assert.deepEqual(params, [24]);
     return [rows];
   } };
@@ -88,5 +88,24 @@ test('catalog lists indexed publications with pages, exposing only metadata and 
     const result = await fetch(base + '/api/archive/catalog?page=2');
     assert.deepEqual(await result.json(), { issues: rows.slice(0, 24), has_more: true });
     assert.equal((await fetch(base + '/api/archive/catalog?page=0')).status, 400);
+  });
+});
+
+test('catalog provides verified start month and issue number without exposing S3 keys', async () => {
+  const rows = [
+    { id: 1, publication: 'Boletín Salesiano', publication_year: 1969, first_page: 1,
+      s3_key: 'originals/Boletin Salesiano 196906 N006.pdf' },
+    { id: 2, publication: 'Boletín Salesiano', publication_year: 1898, first_page: 1,
+      s3_key: 'originals/Boletin Salesiano 189800 N000.pdf' },
+    { id: 3, publication: 'Don Bosco en España', publication_year: 1922, first_page: 1,
+      s3_key: 'originals/Don Bosco en España_1922.pdf' },
+  ];
+  const pool = { async query() { return [rows]; } };
+  await withServer(createArchiveSearchRouter(pool), '/api/archive', async (base) => {
+    const response = await fetch(base + '/api/archive/catalog');
+    assert.equal(response.status, 200);
+    const payload = await response.json();
+    assert.deepEqual(payload.issues.map(x => [x.month, x.issue_number]), [[6, 6], [undefined, undefined], [undefined, undefined]]);
+    assert.ok(payload.issues.every(x => !('s3_key' in x)));
   });
 });
